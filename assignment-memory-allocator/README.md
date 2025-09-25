@@ -1,182 +1,130 @@
-# Assignment: Memory allocator
----
-Лабораторная работа: аллокатор памяти
+## Assignment: Memory Allocator
 
+Implement a simplified dynamic memory allocator to understand how `malloc`/`free` work under the hood.
 
-# Подготовка 
+### Preparation
 
-- Прочитайте про [автоматические переменные](https://www.gnu.org/software/make/manual/html_node/Automatic-Variables.html) в `Makefile`
-- Прочитайте главу 12 (стр. 235-239), главу 13 (целиком) "Low-level programming: C, assembly and program execution". 
-- Виртуальная память
-  - Освежите ваши знания о виртуальной памяти и её организации (глава 4 "Low-level programming: C, assembly and program execution").
-  - Вспомните, что такое файловые дескрипторы. С ними работают системные вызовы `open`, `close`, `write` и другие.
-  - Прочитайте внимательно `map mmap`, в особенности значение флага `MAP_FIXED` и `MAP_FIXED_NOREPLACE`.
-- Возможности языка. Удостоверьтесь, что вы знаете о том, как работают:
-   - ключевые слова `inline` (стр. 280 в учебнике) и `restrict` (стр. 281 в учебнике).
-   - Flexible array members (стр. 209 в учебнике).
-   - Макрос `offsetof` и особенно [эта страница](https://p99.gforge.inria.fr/p99-html/group__flexible.html).
-   - использование структур для создания новых псевдонимов типов (как просто `typedef`) но без неявного преобразования (см. [урок на Stepik](https://stepik.org/lesson/408350/step/15)).
- 
-На защите мы можем обсуждать любые вопросы по этим материалам.
+- Read about [automatic variables](https://www.gnu.org/software/make/manual/html_node/Automatic-Variables.html) in Makefiles.
+- Read chapter 12 (pp. 235–239) and chapter 13 of "Low-level programming: C, assembly and program execution".
+- Virtual memory
+  - Refresh chapter 4 on virtual memory organization.
+  - Recall file descriptors used by `open`, `close`, `write`, etc.
+  - Carefully read `man 2 mmap`, especially `MAP_FIXED` and `MAP_FIXED_NOREPLACE`.
+- Language features to know:
+  - `inline` (p. 280) and `restrict` (p. 281) keywords
+  - Flexible array members (p. 209)
+  - `offsetof` macro; see also the P99 page linked below
+  - Using structs to create strong typedef-like wrappers without implicit conversions (see the linked Stepik lesson)
 
-# Аллокатор памяти
+You may be asked about any of the above.
 
-Мы уже неоднократно пользовались аллокатором памяти, который является частью стандартной библиотеки C. 
-Работа с ним осуществляется через функции `malloc` и `free` (а также `calloc` и `realloc`).
-Чтобы лучше прочувствовать то, как он устроен, мы напишем свою упрощённую версию аллокатора.
+## Overview
 
-# Нулевое приближение
+The allocator reserves large memory regions via `mmap` and divides them into blocks with headers, forming a linked list. Each header stores whether the block is free, its capacity, and a pointer to the next block.
 
-Аллокатор памяти позволяет запрашивать блоки произвольного размера, а затем ему можно эти блоки возвращать чтобы переиспользовать память.
+- `malloc(size_t n)`: find a free block with capacity ≥ n. If necessary, split it into two blocks: one of size `n` (plus header) and the remainder. Coalesce adjacent free blocks during the search.
+- `free(void* p)`: mark the block as free and coalesce with the next block if adjacent and free.
+- If the current region is exhausted, map a new region. First attempt to place it immediately after the last region; if that fails, let `mmap` choose an address. Link regions via block list.
 
-Аллокатор резервирует большую область памяти с помощью `mmap`. Он размечает её на блоки с заголовками, заголовки образуют связный список. 
-В заголовке указано, свободен ли блок, его размер и кто его следующий блок.
+## First approximation
 
-- `malloc(size_t n)` : ищем свободный блок размера не меньше `n` и делим его на два блока:
-   - блок размера $`n`$
-   - оставшаяся часть
-   
-   При этом по ходу поиска мы объединяем соседние свободные блоки в свободные блоки большего размера.
-- При освобождении памяти мы помечаем блок как незанятый и объединяем со
-  следующим блоком, пока возможно (пока и текущий и следующий блок свободны и
-  пока следующий блок идёт в памяти сразу после данного).
-- Если большая область памяти кончается, мы резервируем ещё память. Сначала
-  пытаемся сделать это вплотную, сразу после последнего блока, но если не
-  получается &mdash; позволяем `mmap` выбрать подходящий адрес для начала нового
-  региона.
- 
-
-
-# Первое приближение
-
-Представим себе достаточно большую область памяти, которую мы выделяем под кучу. Назовём её *регионом*.
-Разметим регион на блоки; каждый блок начинается с заголовка, а сразу после него идут данные.
+Consider a large region used as a heap. It is partitioned into blocks; each block starts with a header followed by contents:
 
 ```
-|___заголовок1____|____данные1___||___заголовок2____|____данные2___||___заголовок3____|____...
+|__header1__|__data1__||__header2__|__data2__||__header3__|...
 ```
 
-Блоки заполняют собой всё пространство региона. 
-
-## Заголовок 
-
-В заголовке блока содержится ссылка на следующий блок и пометка о статусе блока (занят или свободен).
+### Block header
 
 ```c
 /* mem_internals.h */
 
-//См. https://stepik.org/lesson/408350/step/15
 typedef struct { size_t bytes; } block_capacity;
 
 struct block_header {
-  struct block_header*    next;
-  block_capacity capacity;
-  bool           is_free;
-  uint8_t        contents[];  // flexible array member
+  struct block_header* next;
+  block_capacity       capacity;
+  bool                 is_free;
+  uint8_t              contents[]; // flexible array member
 };
 ```
-Куча задаётся ссылкой на заголовок первого блока.
 
-## Размер и вместимость
+The heap is referenced by a pointer to the first block header.
 
-У каждого блока есть две характеристики: *размер* и *вместимость*. Чтобы их не путать, мы создадим для них два типа.
+### Size vs capacity
+
+Each block has total size and capacity. Define strong wrappers to avoid confusion:
 
 ```c
 /* mem_internals.h */
 typedef struct { size_t bytes; } block_capacity;
 typedef struct { size_t bytes; } block_size;
+
+inline block_size size_from_capacity(block_capacity cap) {
+  return (block_size){ cap.bytes + offsetof(struct block_header, contents) };
+}
+inline block_capacity capacity_from_size(block_size sz) {
+  return (block_capacity){ sz.bytes - offsetof(struct block_header, contents) };
+}
 ```
 
-Размер блока всегда на `offsetof(struct block_header, contents)` больше, чем его вместимость.
+- Store capacity in the header (not total size).
+- Do not use `sizeof(struct block_header)` due to padding; use `offsetof`.
+
+### `malloc(n)` algorithm
+
+- Iterate blocks to find a suitable one (capacity ≥ n). If none found, see the second approximation below.
+- If the found block is much larger than needed, split it so the first part has `n + offsetof(struct block_header, contents)` bytes. Return a pointer to its contents.
+
+### `free(void* addr)` algorithm
+
+- If `addr == NULL`, do nothing.
+- Derive the header address from `addr` (points to `contents`) by subtracting the header offset. Mark `is_free = true`.
+
+## Second approximation
+
+Further improvements:
+
+- Avoid creating tiny blocks. Use a minimum capacity:
 
 ```c
-/* mem_internals.h */
-inline block_size size_from_capacity( block_capacity cap ) { 
-   return (block_size) {cap.bytes + offsetof( struct block_header, contents ) }; 
-}
-inline block_capacity capacity_from_size( block_size sz ) { 
-   return (block_capacity) {sz.bytes - offsetof( struct block_header, contents ) }; 
-}
+#define BLOCK_MIN_CAPACITY 24
 ```
 
-- В заголовке хранится вместимость блока, а не его суммарный размер вместе с заголовком.
-- Нельзя использовать `sizeof( struct block_header )`, т.к. из-за выравнивания размер структуры будет больше. На машине автора, например, размер структуры был равен 24, а `offsetof( struct block_header, contents ) == 17`, что правильно.
+Cases to consider:
+- If `n < BLOCK_MIN_CAPACITY`, allocate at least `BLOCK_MIN_CAPACITY`.
+- If splitting would leave a remainder with capacity < `BLOCK_MIN_CAPACITY`, do not split; give the whole block.
 
-## Алгоритм `malloc(n)`
+- While scanning, coalesce a free block with subsequent free neighbors before deciding if it is suitable.
+- When heap memory runs out, extend with `mmap`:
+  - First try to map contiguously after the last region and coalesce if possible.
+  - Otherwise, map elsewhere and link the regions via the block list.
 
-- Перебираем блоки пока не находим "хороший".
-Хороший блок &mdash; такой, в который можно уместить `n` байт.
-- Если хорошего блока не нашлось, то см. второе приближение.
-- Хороший блок может быть слишком большим, скажем, нам нужно выделить 20 байт, а его размер 30 мегабайт. Тогда мы разделяем блок на две части: в первом блоке будет `20 + offsetof( struct block_header, contents ) ` байт.
-  Адрес содержимого этого блока и вернёт `malloc`.
+### `free(void* addr)` revisited
 
-## Алгоритм `free(void* addr)`
+- On free, also coalesce with subsequent free blocks.
 
-- Если `addr == NULL`, то не делаем ничего. 
-- Нам нужно получить из `addr` (который указывает на начало поля `contents`) адрес начала заголовка (для этого вычтем из него `sizeof(struct mem)`).
-  В заголовке блока установим `is_free = true`, всё.
+## Assignment
 
+- Implement the allocator using the provided skeleton.
+- Write tests that demonstrate key behaviors:
+  - Normal successful allocation
+  - Freeing one block among several allocated
+  - Freeing two blocks among several allocated
+  - Heap extension where the new region is contiguous
+  - Heap extension where the new region cannot be contiguous and is mapped elsewhere
+  Tests should run from `main.c` but can be described in separate file(s). The algorithm is non-trivial; break it into small functions.
+- Review and fix the `Makefile` so the final program includes compiled `main.c`. You may replace the `Makefile` with a clearer one if preferred.
 
+## Self-check
 
-# Второе приближение
+- Follow the C style guide.
+- Recheck the architecture.
+- Submit via pull request per course instructions. If needed, link to a repository on the course Git or GitHub.
 
-Теперь мы опишем ещё несколько аспектов аллокации.
+## Further reading
 
-- что делать с большим количеством последовательно идущих свободных блоков?
-- как избежать появления слишком маленьких блоков?
-- что делать, если память в куче кончилась?
-
-
-## Алгоритм `malloc(n)`
-
-- Нет смысла выделять блок размером, скажем, 1 байт; даже его заголовок будет занимать больше места.
-  Пусть минимальная вместимость блока будет обозначаться так:
-  ```c
-    #define BLOCK_MIN_CAPACITY 24
-  ```
-
-  Слишком маленькие блоки могут образовываться в двух случаях:
-  - `n  < BLOCK_MIN_CAPACITY`. Тогда мы будем запрашивать блок не размера `n`, а размера `BLOCK_MIN_CAPACITY`.
-  - Мы нашли хороший блок, и его размер немногим больше `n`. Если разделить блок на две части, вместимость второй части окажется меньше `BLOCK_MIN_CAPACITY`. Не будем делить такие блоки, а отдадим блок целиком.
-  
-- При поиске хорошего блока мы проходимся по блокам кучи. Прежде чем решать, хороший блок или нет, объединим его со всеми идущими за ним свободными блоками.
-- Если в куче память кончилась, надо расширить кучу. Для этого будем использовать системный вызов `mmap`. Обязательно прочитайте `man` чтобы понять, с какими аргументами (`prot` и `flags`) его вызывать!
-  
-  - Сначала надо попытаться выделить память вплотную к концу кучи и разметить её в один большой свободный блок. Если в первом регионе кучи последний блок был свободен, надо объединить его со следующим.
-  - Если выделить регион вплотную не получилось, то нужно выделить регион "где получится". Последний блок предыдущего региона будет связан с первым блоком нового региона. 
- 
- 
-## Алгоритм `free(void* addr)`
-
-- Помимо уже написанного про `free`, при освобождении блока можно объединить его со всеми следующими за ним свободными блоками.
-
-# Задание 
-
-- Реализуйте аллокатор, используя заготовку в репозитории.
-- Придумайте тесты, показывающие работу аллокатора в важных случаях:
-   - Обычное успешное выделение памяти.
-   - Освобождение одного блока из нескольких выделенных.
-   - Освобождение двух блоков из нескольких выделенных.
-   - Память закончилась, новый регион памяти расширяет старый.
-   - Память закончилась, старый регион памяти не расширить из-за другого выделенного диапазона адресов, новый регион выделяется в другом месте.
-  Тесты должны запускаться из `main.c`, но могут быть описаны в отдельном (отдельных) файлах.
-  Алгоритм не самый простой, легко ошибиться. Чтобы не тратить времени на отладку, обязательно делайте разбиение на маленькие функции!
-- Разберитесь с тем, как написан `Makefile` и исправьте его так, чтобы в итоговый код включался скомпилированный `main.c`. При желании вы можете написать свой `Makefile`, но только если он будет более красив и выразителен.
-  
-
-# Для самопроверки
-
-
-- Прочитайте [правила хорошего стиля](https://gitlab.se.ifmo.ru/c-language/main/-/wikis/%D0%9F%D1%80%D0%B0%D0%B2%D0%B8%D0%BB%D0%B0-%D1%81%D1%82%D0%B8%D0%BB%D1%8F-%D0%BD%D0%B0%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D1%8F-%D0%BF%D1%80%D0%BE%D0%B3%D1%80%D0%B0%D0%BC%D0%BC-%D0%BD%D0%B0-C). Ваше решение 
-должно им соответствовать.
-- Проверьте архитектуру.
-- Пожалуйста, присылайте решение в виде pull-request. [Инструкция](https://gitlab.se.ifmo.ru/cse/main/-/wikis/%D0%9A%D0%B0%D0%BA-%D0%BF%D0%BE%D1%81%D0%BB%D0%B0%D1%82%D1%8C-%D0%B7%D0%B0%D0%B4%D0%B0%D0%BD%D0%B8%D0%B5-%D0%BD%D0%B0-%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%BA%D1%83).  В крайнем случае допускается ссылка на репозиторий на https://gitlab.se.ifmo.ru или https://github.com .
-
-
-# Дополнительные материалы
-
-- Ulrich Drepper. ["What every programmer should know about memory"](https://people.freebsd.org/~lstewart/articles/cpumemory.pdf)
-- [`man mmap` online](https://man7.org/linux/man-pages/man2/mmap.2.html)
-
-- [Статья Doug Lea о том, как работает аллокатор в `glibc`](http://gee.cs.oswego.edu/dl/html/malloc.html). Текущая версия аллокатора работает по более сложному алгоритму. 
-- [Исходный код одной из последних версий аллокатора в `glibc`. Очень много хорошо написанных комментариев](docs/malloc-impl.c)
+- Ulrich Drepper, "What every programmer should know about memory"
+- `man 2 mmap` online
+- Doug Lea on `glibc` malloc design (historical)
+- `docs/malloc-impl.c` contains commented source of a recent `glibc` allocator

@@ -1,277 +1,171 @@
-# Assignment: Image rotation
----
-Лабораторная работа: Поворот картинки
+## Assignment: Image Rotation
 
-# Подготовка
+Rotate a 24-bit BMP image by 90 degrees counterclockwise. The program is split into modules with clear responsibilities and clean interfaces.
 
-- Прочитайте главу 12 (стр. 221, 231&ndash;239) и 13 (целиком) "Low-level programming: C, assembly and program execution". 
+### Preparation
 
-На защите мы можем обсуждать любые вопросы из учебника из глав 8&ndash;13 включительно.
+- Read chapter 12 (pp. 221, 231–239) and chapter 13 of "Low-level programming: C, assembly and program execution".
+- You may be asked questions from chapters 8–13 during the defense.
 
-# Структура BMP файла
+### BMP file structure
 
-BMP файл состоит из заголовка и растрового массива.
-Заголовок задаётся следующей структурой (обратите внимание на атрибут `packed`):
+A BMP file consists of a header followed by a pixel array. The header is defined as (note the `packed` attribute):
 
 ```c
-// Описание для gcc и clang
-#include  <stdint.h>
-struct bmp_header __attribute__((packed))
-{
+// GCC/Clang layout
+#include <stdint.h>
+struct bmp_header __attribute__((packed)) {
         uint16_t bfType;
-        uint32_t  bfileSize;
+        uint32_t bfileSize;
         uint32_t bfReserved;
         uint32_t bOffBits;
         uint32_t biSize;
         uint32_t biWidth;
-        uint32_t  biHeight;
-        uint16_t  biPlanes;
+        uint32_t biHeight;
+        uint16_t biPlanes;
         uint16_t biBitCount;
         uint32_t biCompression;
         uint32_t biSizeImage;
         uint32_t biXPelsPerMeter;
         uint32_t biYPelsPerMeter;
         uint32_t biClrUsed;
-        uint32_t  biClrImportant;
+        uint32_t biClrImportant;
 };
 ```
 
-Сразу после него (всегда ли?) идёт растровый массив, в котором последовательно хранятся пиксели по строчкам.
-Каждый пиксель задаётся структурой размером 3 байта:
+Immediately after it (not always, but for our case) goes the pixel array, row by row. Each pixel is 3 bytes:
 
 ```c
-   struct pixel { uint8_t b, g, r; };
+struct pixel { uint8_t b, g, r; };
 ```
 
-## Padding
+#### Padding
 
-Если ширина изображения в байтах кратна четырём, то строчки идут одна за другой без пропусков.
-Если ширина не кратна четырём, то она дополняется мусорными байтами до ближайшего числа, кратного четырём.
-Эти байты называются *padding*.
+If the row width in bytes is divisible by 4, rows are stored back-to-back. Otherwise, each row is padded with dummy bytes up to the next multiple of 4. Padding is in bytes, not pixels.
 
-Пример:
+Examples:
+1. Width 12 px → 12×3 = 36 bytes, divisible by 4 → no padding.
+2. Width 5 px → 5×3 = 15 bytes → next multiple is 16 → 1 padding byte per row.
 
-1. Изображение имеет ширину 12 пикселей = 12 * 3 байт = 36 байт. Ширина кратна четырём, каждая следующая строчка начинается сразу после предыдущей.
-2. Изображение имеет ширину 5 пикселей. 5 * 3 = 15 байт, ближайшее число кратное четырём (округление вверх) это 16. После каждой строчки будет отступ в 16-15 = 1 байт перед началом следующей.
+### Note for Microsoft compilers
 
-Обратите внимание: отступы в *байтах*, не в пикселях.
-
-
-
-# Пользователям компилятора от Microsoft 
-
-Вам придётся задать структуру по-другому, без атрибута `packed`:
+Define the header without `packed` and use pragmas:
 
 ```c
-#include  <stdint.h>
+#include <stdint.h>
 #pragma pack(push, 1)
-struct bmp_header 
-{
+struct bmp_header {
         uint16_t bfType;
-        uint32_t  bfileSize;
+        uint32_t bfileSize;
         uint32_t bfReserved;
         uint32_t bOffBits;
         uint32_t biSize;
         uint32_t biWidth;
-        uint32_t  biHeight;
-        uint16_t  biPlanes;
+        uint32_t biHeight;
+        uint16_t biPlanes;
         uint16_t biBitCount;
         uint32_t biCompression;
         uint32_t biSizeImage;
         uint32_t biXPelsPerMeter;
         uint32_t biYPelsPerMeter;
         uint32_t biClrUsed;
-        uint32_t  biClrImportant;
+        uint32_t biClrImportant;
 };
 #pragma pack(pop)
 ```
 
-Объяснение этого прочтите находится на страницах 235&ndash;239 учебника. 
+See the textbook pp. 235–239 for details.
 
+## Architecture
 
-# Об архитектуре
+Split the program into modules (each `.c` becomes an `.o`). Keep modules as independent as possible to reduce coupling.
 
-Программа разделена на модули; каждый модуль это `.c` файл, который становится файлом с расширением `.o`.
+### Part 1: Internal image format
 
-Продуманная архитектура приложения в каждом конкретном модуле минимизирует
-знания о других модулях по следующим причинам:
-
-- Когда программист работает над одним модулем (разрабатывает, модифицирует,
-  ищет ошибки), ему проще не держать в голове знания про всю остальную
-  программу. Скрытие информации про другие модули позволяет ему не брать в 
-  голову детали их внутреннего устройства.
-- Пусть модуль A не использует определения из модуля B, но имеет к ним доступ.
-  Разумеется, можно как угодно менять B и это не скажется на A. 
-  Однако есть шанс, что автор программы или кто-то из будущих соавторов может
-  использовать в модуле A определения из B &mdash; ведь к ним есть доступ.  Это
-  установит жёсткую связь между A и B, и будет нельзя больше свободно менять B не
-  влияя на A. Программы являются сложными системами, и мы хотим иметь минимум
-  связей между их элементами, иначе модификация (и исправление ошибок) будут
-  требовать постоянной модификации не одной, а многих частей программы.
-
-В нашем случае в программе разумно выделить несколько частей.
-
-## Часть 1: Внутренний формат
-
-Описание внутреннего представления картинки `struct image`, очищенное от
-деталей формата, и функции для работы с ним: создание, деинициализация и т.д.
-
-   ```c
-   struct image {
-     uint64_t width, height;
-     struct pixel* data;
-   };
-   ```
-  
-  Эта часть программы не должна знать ни про входные форматы, ни про трансформации.
-
-## Часть 2: Входные форматы
-
-Каждый входной формат описывается в отдельном модуле; они предоставляют функции
-для считывания файлов разных форматов в `struct image` и для записи на диск в
-тех же форматах.
-
-Эти модули знают про модуль, описывающий `struct image`, но ничего не знают про
-трансформации. Поэтому можно будет добавлять новые трансформации не переписывая
-код для входных форматов.
-
-  Как только мы считали изображение во внутренний формат, мы должны забыть, из
-какого формата оно было считано!  Именно поэтому в `struct image` оставлен
-только самый минимум деталей изображения (размеры), и никаких частей
-bmp-заголовка.  Для BMP начать можно с:
+Define an input-agnostic `struct image` and helper functions to manage it:
 
 ```c
-/*  deserializer   */
-enum read_status  {
+struct image {
+  uint64_t width, height;
+  struct pixel* data;
+};
+```
+
+This module must not know about file formats or transforms.
+
+### Part 2: Input formats
+
+Each file format is a separate module offering serialization/deserialization to and from `struct image`. These modules know about `struct image` but not about transforms. For BMP, start with:
+
+```c
+/* deserializer */
+enum read_status {
   READ_OK = 0,
   READ_INVALID_SIGNATURE,
   READ_INVALID_BITS,
   READ_INVALID_HEADER
-  /* коды других ошибок  */
-  };
-
-enum read_status from_bmp( FILE* in, struct image* img );
-
-/*  serializer   */
-enum  write_status  {
-  WRITE_OK = 0,
-  WRITE_ERROR
-  /* коды других ошибок  */
+  /* other errors */
 };
 
-enum write_status to_bmp( FILE* out, struct image const* img );
+enum read_status from_bmp(FILE* in, struct image* img);
 
+/* serializer */
+enum write_status {
+  WRITE_OK = 0,
+  WRITE_ERROR
+  /* other errors */
+};
+
+enum write_status to_bmp(FILE* out, struct image const* img);
 ```
 
-Функции `from_bmp` и `to_bmp` принимают уже открытый файл, что позволяет
-им работать с заранее открытыми файлами `stdin`, `stdout`, `stderr`.
+These functions take already-opened files (`stdin`, `stdout`, `stderr` compatible). They must not open/close files themselves.
 
-Функции `from_bmp` и `to_bmp` не должны ни открывать, ни закрывать файлы.
-Для ошибок открытия/закрытия, возможно, вам захочется ввести отдельные типы
-перечислений.
+You may also provide helpers that accept file names and handle `fopen`/`fclose`, then call `from_bmp`/`to_bmp`.
 
-Как только мы считали изображение во внутренний формат, мы должны забыть, из
-какого формата оно было считано! Именно поэтому в `struct image` оставлен
-только самый минимум деталей изображения (размеры), и никаких частей
-bmp-заголовка.
+### Part 3: Transforms
 
-Вам также потребуются функции, аналогичные `from_bmp` и `to_bmp`, которые
-будут принимать имена файлов и заниматься корректным открытием (`fopen`) и
-закрытием (`fclose`) файлов; на открытых файлах они могут запускать `from_bmp`
-и `to_bmp`.
+Each transform is its own module. It knows about `struct image`, not about formats. Implement rotation by 90° CCW in memory:
 
-Имеет смысл разделять открытие/закрытие файлов и работу с ними. Уже
-открытие и закрытие могут сопровождаться ошибками (см. `man fopen` и 
-`man fclose`) и хочется отделить обработку ошибок открытия/закрытия и
-обработку ошибок чтения/записи.
+```c
+/* returns a rotated copy of the image */
+struct image rotate(struct image const source);
+```
 
+You may find a BMP header viewer useful for inspection; only 24-bit BMP must be supported.
 
+### Part 4: Everything else
 
-## Часть 3: Трансформации
+Organize the rest as you see fit (e.g., small I/O and utility libraries). Adding reasonable modules and helper functions is encouraged.
 
-Каждая трансформация описывается в отдельном модуле. Эти модули знают про
-модуль, описывающий `struct image`, но ничего не знают про входные форматы.
-Поэтому можно будет добавлять новые входные форматы не переписывая код для
-трансформаций. Без дополнительных усилий мы получим возможность, описав входной
-формат, сразу же поддержать все трансформации над ним.
+## Assignment
 
-Вам потребуется функция для поворота картинки в её внутреннем представлении:
-
-   ```c
-   /* создаёт копию изображения, которая повёрнута на 90 градусов */
-   struct image rotate( struct image const source );
-   ```
-   
-Вам может пригодиться [программа для отображения заголовков BMP файлов](https://gitlab.se.ifmo.ru/low-level-programming/bmp-header-viewer) 
-**ВНИМАНИЕ** это программа для просмотра заголовков BMP файлов. Это не заготовка для решения! Можете скомпилировать её с помощью `make` и проверять заголовки на битность; в решении вам нужно поддерживать только 24-битные BMP файлы.
-
-## Часть 4: всё остальное
-
-Остальная часть программы может быть организована любым осмысленным способом. Возможно, вам захочется написать небольшую библиотеку для ввода-вывода, работы со строками и т.д.
-
-Приветствуется разумное создание новых модулей и введение дополнительных функций для удобства, где это необходимо.
-
-Дополнительные функции, которые вы ввели для удобства, но которые не относятся по смыслу ни к одному из этих модулей, можно выделить
-в отдельный модуль. Часто его называют `util.c` или как-то похоже.
-
-# Задание
-
-
-- Необходимо реализовать поворот изображения в формате BMP на 90 градусов против 
-  часовой стрелки. Формат использования такой:
+- Implement a 90° counterclockwise rotation of BMP images. Usage:
 
 ```
 ./image-transformer <source-image> <transformed-image>
 ```
 
-- Архитектура приложения описана в предыдущем разделе. 
-- Код размещается в директории `solution/src`, заголовочные файлы ищутся в `solution/include`.
+- Place sources in `solution/src` and headers in `solution/include`.
 
-## Система сборки и тестирования
+## Build and testing
 
-- Используйте команду `make` для того, чтобы собрать ваш код в исполняемый файл
-  `build/image-transformer`. Проверьте, что в вашей системе установлены программа
-  `make` версии как минимум 4.0 и компилятор `clang`. Флаги для компиляции берутся
-  из `compile_flags.txt` &mdash; вы можете добавить свои флаги в конец
-  этого файла или в саму команду `make`. Например, чтобы собрать код с оптимизациями
-  и протестировать скорость выполнения, вы можете использовать `make CFLAGS=-O3`.
-  С помощью `LDFLAGS` можно передать дополнительные параметры линковщику.
-- Используйте `make check`, чтобы проверить вашу программу через статический анализатор
-  `clang-tidy`. Список проверок описан в файле `clang-tidy-checks.txt`. Вы можете добавить
-  свои проверки в конец этого файла или в параметр `CLANG_TIDY_CHECKS` для `make`.
-- Вы можете собрать код с поддержкой определенных динамических анализаторов (санитайзеров).
-  Санитайзеры могут дать подробную информацию о возможных и реальных ошибках в программе вместо
-  классического сообщения о segmentation fault. Исполняемые файлы будут также размещены в директории `build`, но для санитайзеров выделены отдельные
-  поддиректории с их названием.
-  Поддерживаются следующие санитайзеры:
-  - `make SANITIZER=asan` &mdash; [AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html),
-    набор проверок на некорректное использование адресов памяти. Примеры:
-    use-after-free, double-free, выход за пределы стека, кучи или статического блока.
-  - `make SANITIZER=lsan` &mdash; [LeakSanitizer](https://clang.llvm.org/docs/LeakSanitizer.html),
-    проверки на утечки памяти.
-  - `make SANITIZER=msan` &mdash; [MemorySanitizer](https://clang.llvm.org/docs/MemorySanitizer.html),
-    проверяет, что любая используемая ячейка памяти проинициализирована на момент чтения из нее.
-  - `make SANITIZER=usan` &mdash; [UndefinedBehaviourSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html),
-    набор базовых проверок на неопределенное поведение. Примеры: переполнение численного типа,
-    null-pointer dereference.
-  - `make SANITIZER=none` &mdash; собрать код без санитайзеров (по умолчанию).
-  - `make SANITIZER=all` &mdash; собрать 5 версий кода, каждая с одной из предыдущих опций.
-- Используйте `make clean` для очистки временных файлов и директории `build`.
-- Директория `tester` содержит код и изображения для тестирования вашей программы. Используйте
-  `make -k test`, чтобы запустить тесты и вывести отчет по их выполнению. Параметры `CFLAGS`,
-  `LDFLAGS` и `SANITIZER` также могут быть переданы программам, используемым в тестах.
-- Чтобы запустить конкретный тест, посмотрите его название в отчете всех тестов (оно же название
-  директории с изображениями в `testers/tests`) и запустите `make -k test-<name>`. Например,
-  чтобы запустить тест №1 ([изначальная картинка](testers/tests/1/input.bmp) ->
-  [ожидаемый результат](testers/tests/1/output_expected.bmp)), используйте `make -k test-1`.
-- Ваша программа будет тестироваться в
-  [Docker-контейнере](https://gitlab.se.ifmo.ru/low-level-programming/docker-c-test-machine/),
-  вы можете использовать его для тестирования вашего кода локально. В контейнере будут запущены:
-  - Статический анализатор - аналогичен команде `make check`
-  - Тесты с санитайзерами - аналогичен команде `make -k test SANITIZER=all`
+- Use `make` to build `build/image-transformer`. Ensure `make` ≥ 4.0 and `clang` are installed. Compiler flags come from `compile_flags.txt`; you can append flags there or pass via `make`, e.g. `make CFLAGS=-O3`. Use `LDFLAGS` for linker options.
+- Run `make check` to analyze with `clang-tidy`. Checks are listed in `clang-tidy-checks.txt`; extend via file or `CLANG_TIDY_CHECKS`.
+- Optional sanitizers:
+  - `make SANITIZER=asan` — AddressSanitizer
+  - `make SANITIZER=lsan` — LeakSanitizer
+  - `make SANITIZER=msan` — MemorySanitizer
+  - `make SANITIZER=usan` — UndefinedBehaviourSanitizer
+  - `make SANITIZER=none` — no sanitizers (default)
+  - `make SANITIZER=all` — build five variants, one per sanitizer
+- `make clean` removes intermediates and `build/`.
+- The `tester` directory contains tests and images. Run `make -k test` for a full report. You can pass `CFLAGS`, `LDFLAGS`, and `SANITIZER` to test builds as well.
+- To run a specific test, find its name in the report (same as directory name under `tester/tests`) and run `make -k test-<name>`. Example: `make -k test-1` runs test 1 (see input and expected output files in `tester/tests/1/`).
+- Your program is also tested in a Docker container with static analysis and sanitizer runs similar to the above.
 
-# Для самопроверки
+## Self-check
 
-- Прочитайте [правила хорошего стиля](https://gitlab.se.ifmo.ru/c-language/main/-/wikis/%D0%9F%D1%80%D0%B0%D0%B2%D0%B8%D0%BB%D0%B0-%D1%81%D1%82%D0%B8%D0%BB%D1%8F-%D0%BD%D0%B0%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D1%8F-%D0%BF%D1%80%D0%BE%D0%B3%D1%80%D0%B0%D0%BC%D0%BC-%D0%BD%D0%B0-C). Ваше решение должно им соответствовать.
-- Архитектура: думайте о том, как бы вы хотели организовать код, чтобы легко добавлять входные форматы (не только BMP) и трансформации (не только поворот на 90 градусов).
-- Пожалуйста, присылайте решение в виде pull-request. [Инструкция](https://gitlab.se.ifmo.ru/cse/main/-/wikis/%D0%9A%D0%B0%D0%BA-%D0%BF%D0%BE%D1%81%D0%BB%D0%B0%D1%82%D1%8C-%D0%B7%D0%B0%D0%B4%D0%B0%D0%BD%D0%B8%D0%B5-%D0%BD%D0%B0-%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%BA%D1%83).
+- Follow the C style guide.
+- Design the architecture to make adding new input formats and transforms straightforward.
+- Submit your solution via pull request per the course instructions.

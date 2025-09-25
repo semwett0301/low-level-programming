@@ -1,18 +1,13 @@
-# Assignment: Input/Output library in assembly
----
-Лабораторная работа: библиотека ввода-вывода на Assembler
+## Assignment: Input/Output Library in Assembly
 
+Implement a library of assembly procedures for basic operations with strings, integers, and their textual representations.
 
-Реализуйте библиотеку процедур, которые будут выполнять простые действия со строками, числами и их текстовыми представлениями.
+### Preparation
 
-# Подготовка
-
-* Прочитайте первые две главы "Low-level programming: C, assembly and program execution".
-
-* Ознакомьтесь с [документацией на следующие инструкции](https://gitlab.se.ifmo.ru/programming-languages/cse-programming-languages-fall-2021/main/-/blob/main/docs/intel-manual.pdf).
-
+- Read the first two chapters of "Low-level programming: C, assembly and program execution".
+- Read documentation for the following x86-64 instructions:
   - `xor`
-  - `jmp`, `ja` и другими командами условного перехода
+  - conditional jumps: `jmp`, `ja`, and others
   - `cmp`
   - `mov`
   - `inc`, `dec`
@@ -20,34 +15,31 @@
   - `neg`
   - `call`, `ret`
   - `push`, `pop`
-  
-  Документация &mdash; огромный документ. В просмотрщике PDF файлов найдите панель с оглавлением документа; там ищите второй том "Instruction Set Reference", где для каждой инструкции есть отдельная страничка.
 
-![](./img/outline.png) 
+  The Intel manual is large; in your PDF viewer, open the table of contents and find Volume 2 "Instruction Set Reference" for per-instruction pages.
 
+![](./img/outline.png)
 
-* Прочитайте документацию на системный вызов `read` с помощью `man`. Его номер (который кладётся в `rax`) 0.
+- Read `man 2 read` for the `read` system call. Its syscall number (placed into `rax`) is 0.
 
-# Написание
+### Implementation
 
-- Впишите в `lib.inc` код вместо заглушек функций. По возможности переиспользуйте уже реализованные функции.
-- Используйте `test.py` чтобы протестировать работу. 
+- Replace stubs with implementations in `lib.inc`. Reuse already implemented functions where possible.
+- Use `test.py` to run function-level tests.
 
+The `test.py` script generates a test executable per function; you can debug those. See also Appendix A in the textbook.
 
-Скрипт `test.py` будет генерировать исполняемый файл с тестом для каждой функции, вы можете отладить его; также см. Appendix A в "Low-level programming: C, assembly and program execution".
- 
-# Список распространённых ошибок
+### Common pitfalls
 
-- Для строки размером `n` байт необходимы `n+1` байт из-за нуль-терминатора.
-- Метки функций должны быть глобальными, остальные &mdash; локальными.
-- Регистры не хранят ноль "по умолчанию".
-- Если вы используете callee-saved регистры, вы должны сохранить их значения.
-- Если вы используете caller-saved регистры, вы должны сохранить их значения перед `call` и затем восстанавливать.
-- Не используйте буферы в секции `.data`. Вместо этого аллоцируйте место в стеке, уменьшая значение `rsp`.
-- Функции принимают аргументы в `rdi`, `rsi`, `rdx`, `rcx`, `r8` и `r9`.
-- Не выводите числа символ за символом. Сформируйте строку в памяти и вызовите `print_string`.
-- Проверьте, что `parse_int` и `parse_uint` корректно устанавливают `rdx` (очень важно для следующего задания)
-- Проверьте, что функции `parse_int`, `parse_uint` и `read_word` правильно работают когда ввод завершается с помощью `Ctrl-D`.
+- A string of length `n` bytes requires `n+1` bytes because of the null terminator.
+- Function labels must be global; other labels should be local.
+- Registers do not contain zero by default.
+- If you use callee-saved registers, you must save and restore them.
+- If you use caller-saved registers, save them before `call` and restore afterward.
+- Do not place buffers in the `.data` section. Allocate space on the stack by decreasing `rsp` instead.
+- Function arguments are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`.
+- Do not print numbers character-by-character. Build a string in memory and call `print_string`.
+- Ensure `parse_int` and `parse_uint` correctly set `rdx` (critical for the next assignment).
+- Ensure `parse_int`, `parse_uint`, and `read_word` handle end-of-input via Ctrl-D correctly.
 
-Код решения занимает порядка 250 строк.
-
+Typical solution size: ~250 lines of assembly.

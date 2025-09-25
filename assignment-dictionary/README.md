@@ -1,57 +1,43 @@
-# Assignment №2:  Dictionary in assembly
----
-Лабораторная работа №2: словарь на assembler
+## Assignment #2: Dictionary in Assembly
 
+This lab asks you to implement a simple dictionary as a singly linked list in x86-64 assembly. Keys and values are null-terminated strings. The dictionary is defined statically in the data section; each new entry is prepended to the list via a macro.
 
-# Подготовка
+### Preparation
 
-* Прочитайте первые главы 3,4,5 "Low-level programming: C, assembly and program execution". 
+- Read chapters 3, 4, and 5 of "Low-level programming: C, assembly and program execution".
+- Be prepared to discuss the compilation pipeline, roles of the preprocessor and linker, virtual memory layout, and how sections/segments/regions relate. We may also discuss CPU privilege rings and kernel mode.
 
-На защите мы можем обсуждать цикл компиляции, роль компоновщика, препроцессора, устройство виртуальной памяти и связь между секциями, сегментами, регионами памяти. Также можем поговорить про кольца защиты и привилегированный режим.
+### Linked list refresher
 
+A linked list is a data structure: an empty list is a null pointer; a non-empty list is a pointer to the first node. Each node stores data and a pointer to the next node.
 
-## Связный список
-
-Связный список &mdash; это структура данных. Пустой список это нулевой указатель; непустой список это указатель на первый элемент списка.
-Каждый элемент содержит данные и указатель на следующий элемент.
-
-
-Вот пример связного списка (100, 200, 300). 
-Его начало можно найти по указателю `x1`:
+Example list (100, 200, 300) whose head is at label `x1`:
 
 ```nasm
 section .data
 
-x1: 
+x1:
 dq x2
 dq 100
 
-x2: 
+x2:
 dq x3
 dq 200
 
-x3: 
+x3:
 dq 0
 dq 300
 ```
- 
-Часто есть необходимость хранить набор данных в каком-то контейнере. С контейнером мы производим операции доступа к его элементам, добавления элемента в начало или конец, или на произвольную позицию, сортировки.
 
-Разные контейнеры делают одни из этих операций лёгкими и быстрыми, а другие &mdash; медленными.
-Например, в массив неудобно добавлять элементы, но можно быстро обратиться к уже сущестующему по индексу.
-В связный список, наоборот, удобно добавлять элементы в любое место, но доступ по индексу сложнее &mdash; нужно просмотреть весь список с самого начала.
+Different containers make some operations easy and others hard. Arrays allow fast indexed access but are inconvenient for insertion; linked lists make insertion easy but indexed access requires a traversal from the head.
 
-## Задание
+## Task
 
-Необходимо реализовать на ассемблере словарь в виде связного списка.
-Каждое вхождение содержит адрес следующей пары в словаре, ключ и значение. 
-Ключи и значения &mdash; адреса нуль-терминированых строк.
+Implement a dictionary as a linked list in assembly. Each entry contains a pointer to the next entry, a key, and a value. Keys and values are addresses of null-terminated strings. The dictionary is declared statically; each new entry is added to the head using a macro so you don't have to maintain next pointers manually.
 
-Словарь задаётся статически, каждый новый элемент добавляется в его начало. 
-С помощью макросов мы автоматизируем этот процесс так, что указав с помощью новой конструкции языка новый элемент он автоматически добавится в начало списка, и указатель на начало списка обновится. Таким образом нам не нужно будет вручную поддерживать правильность связей в списке. 
+Create a macro `colon` that takes two arguments: the key string and a label that will be associated with the value which immediately follows. The label cannot be derived from the value text because strings may contain characters not valid in labels.
 
-Создайте макрос `colon` с двумя аргументами: ключом и меткой, которая будет сопоставлена значению.
-Эта метка не может быть сгенерирована из самого значения, так как в строчке могут быть символы, которые не могут встречаться в метках, например, арифметические знаки, знаки пунктуации и т.д. После использования такого макроса можно напрямую указать значение, сопоставляемое ключу. Пример использования:
+Usage example:
 
 ```nasm
 section .data
@@ -60,44 +46,32 @@ colon "third word", third_word
 db "third word explanation", 0
 
 colon "second word", second_word
-db "second word explanation", 0 
+db "second word explanation", 0
 
 colon "first word", first_word
-db "first word explanation", 0 
+db "first word explanation", 0
 ```
 
-
-В реализации необходимо предоставить следующие файлы:
+### Deliverables
 
 - `main.asm`
 - `lib.asm`
-- `dict.asm`    
+- `dict.asm`
 - `colon.inc`
 
-### Указания
+### Guidelines
 
-- Оформите функции, которые вы реализовали в первой лабораторной работе, в виде отдельной библиотеки `lib.o`.
-
-  Не забудьте все названия функций сделать глобальными метками.
-
-- Создайте файл `colon.inc` и определите в нём макрос для создания слов в словаре. 
-
-  Макрос принимает два параметра:
-    - Ключ (в кавычках)
-    - Имя метки, по которой будет находиться значение.
-
-- В файле `dict.asm` создать функцию `find_word`. Она принимает два аргумента:
-  - Указатель на нуль-терминированную строку.
-  - Указатель на начало словаря.
-
-  `find_word` пройдёт по всему словарю в поисках подходящего ключа. Если подходящее вхождение найдено, вернёт адрес *начала вхождения в   словарь* (не значения), иначе вернёт 0. 
-
-- Файл `words.inc` должен хранить слова, определённые с помощью макроса  `colon`. Включите этот файл в `main.asm`.
-- В `main.asm` определите функцию `_start`, которая:
-  
-  - Читает строку размером не более 255 символов в буфер с `stdin`.
-  - Пытается найти вхождение в словаре; если оно найдено, распечатывает в `stdout` значение по этому ключу. Иначе выдает сообщение об ошибке.
-
-  Не забудьте, что сообщения об ошибках нужно выводить в `stderr`.
-
-- Обязательно предоставьте `Makefile`.
+- Package the functions from Assignment #1 into a separate object library `lib.o`. Ensure all function names are global labels.
+- Create `colon.inc` and define the macro for creating dictionary entries. The macro takes:
+  - key (a quoted string)
+  - label name under which the value will be placed
+- In `dict.asm`, implement function `find_word` that takes two arguments:
+  - pointer to a null-terminated string (the key to find)
+  - pointer to the head of the dictionary
+  The `find_word` function walks the dictionary; if a matching key is found, it returns the address of the start of the dictionary entry (not the value). Otherwise it returns 0.
+- File `words.inc` must store entries created via `colon`; include it in `main.asm`.
+- In `main.asm`, implement `_start` that:
+  - reads up to 255 bytes from `stdin` into a buffer
+  - searches the dictionary; if found, prints the corresponding value to `stdout`; otherwise prints an error message
+  Remember to write error messages to `stderr`.
+- Provide a `Makefile`.
